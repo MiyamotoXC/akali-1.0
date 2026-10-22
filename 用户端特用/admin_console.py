@@ -109,32 +109,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <div class="card">
-    <h2>知识库云端更新 <span class="tag">白名单 AKALI_ADMIN_UIDS</span></h2>
-    <div class="row" style="margin-bottom:10px">
-      <input id="kbFile" type="file" multiple>
-    </div>
-    <div class="row" style="margin-bottom:10px">
-      <label for="kbDest">目标子目录：</label>
-      <select id="kbDest">
-        <option value="">知识库根</option>
-        <option value="攻略/7 主题攻略-进阶玩法篇">攻略/7 主题攻略-进阶玩法篇</option>
-        <option value="攻略_md">攻略_md</option>
-        <option value="llm">llm（向量库/QA库/Agent库）</option>
-        <option value="底层数据/产物">底层数据/产物</option>
-      </select>
-      <label><input type="checkbox" id="kbRebuild"> 上传后增量重建向量库</label>
-    </div>
-    <div class="row" style="margin-bottom:10px">
-      <button id="kbUpload">上传到云端</button>
-      <button id="kbRebuildBtn">仅增量重建（不传文件）</button>
-      <button id="kbSyncBtn">触发对象存储同步</button>
-    </div>
-    <div id="kbMsg" class="msg"></div>
-    <pre id="kbLog" style="white-space:pre-wrap;font-size:12px;color:var(--soft);max-height:220px;overflow:auto"></pre>
-    <div class="empty">说明：白名单账号（AKALI_ADMIN_UIDS）可直接把文件写进服务器知识库，免去 ssh/scp。
-      知识库按 mtime 自动重读，无需重启。上传 docx 后勾选「重建」会增量重建向量库（消耗 LLM/embedding）。</div>
-  </div>
+  <!--KB_CARD-->
 
   <div class="foot">
     用户相关的内容只可读（用户侧仅 /api/me）；本页所有数据来自 /api/admin/*，均受白名单限制。
@@ -368,7 +343,88 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   });
   $('reload').addEventListener('click', load);
 
-  // ===== 知识库云端更新 =====
+  //__KB_JS__
+
+  if (token) load();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# ==================== 知识库云端更新：单一事实来源（管理员台 与 独立编辑台 共用）====================
+PAGE_CSS = r"""<style>
+  :root { --bg:#f5f2ea; --card:#fffdf8; --line:#e2dbcc; --ink:#3d3830;
+          --soft:#8b8272; --accent:#6b8caa; --warn:#c05050; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px; background:var(--bg); color:var(--ink);
+         font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  h1 { font-size:19px; margin:0 0 4px; }
+  .sub { color:var(--soft); font-size:13px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:14px 16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+  .card h2 .tag { font-size:11px; font-weight:400; color:var(--soft);
+                  border:1px solid var(--line); border-radius:8px; padding:1px 7px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line);
+          white-space:nowrap; }
+  th { color:var(--soft); font-weight:600; font-size:12px; }
+  tr:last-child td { border-bottom:none; }
+  tr.owner > td { background:#eef4f9; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .bar { position:relative; height:7px; border-radius:4px; background:#eee7d9; min-width:60px; }
+  .bar > i { position:absolute; inset:0 auto 0 0; border-radius:4px; background:var(--accent); }
+  .bar.warn > i { background:var(--warn); }
+  .pill { display:inline-block; font-size:11px; border-radius:8px; padding:1px 7px;
+          border:1px solid var(--line); color:var(--soft); }
+  .pill.on { color:#3f7a4f; border-color:#bcd9c4; background:#f2faf4; }
+  .pill.off { color:var(--warn); border-color:#e6c3c3; background:#fdf4f4; }
+  .mono { font-family:ui-monospace,Consolas,monospace; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { font:inherit; padding:6px 13px; border:1px solid var(--accent); color:var(--accent);
+           background:transparent; border-radius:9px; cursor:pointer; }
+  button:hover { background:rgba(107,140,170,.08); }
+  input { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:9px;
+          background:#fff; min-width:230px; }
+  select { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:9px;
+           background:#fff; }
+  .msg { color:var(--warn); font-size:13px; }
+  .empty { color:var(--soft); font-size:13px; padding:8px 0; }
+  .foot { color:var(--soft); font-size:12px; margin-top:18px; }
+</style>"""
+
+KB_UPDATE_CARD = r"""  <div class="card">
+    <h2>知识库云端更新 <span class="tag">独立编辑口令 / 管理白名单</span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <input id="kbFile" type="file" multiple>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <label for="kbDest">目标子目录：</label>
+      <select id="kbDest">
+        <option value="">知识库根</option>
+        <option value="攻略/7 主题攻略-进阶玩法篇">攻略/7 主题攻略-进阶玩法篇</option>
+        <option value="攻略_md">攻略_md</option>
+        <option value="llm">llm（向量库/QA库/Agent库）</option>
+        <option value="底层数据/产物">底层数据/产物</option>
+      </select>
+      <label><input type="checkbox" id="kbRebuild"> 上传后增量重建向量库</label>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <button id="kbUpload">上传到云端</button>
+      <button id="kbRebuildBtn">仅增量重建（不传文件）</button>
+      <button id="kbSyncBtn">触发对象存储同步</button>
+    </div>
+    <div id="kbMsg" class="msg"></div>
+    <pre id="kbLog" style="white-space:pre-wrap;font-size:12px;color:var(--soft);max-height:220px;overflow:auto"></pre>
+    <div class="empty">说明：知识库编辑口令（FX_KB_EDITOR_TOKENS）或管理白名单（AKALI_ADMIN_UIDS）
+      均可直接把文件写进服务器知识库，免去 ssh/scp。知识库按 mtime 自动重读，无需重启。
+      上传 docx 后勾选「重建」会增量重建向量库（消耗 LLM/embedding）。</div>
+  </div>"""
+
+KB_UPDATE_JS = r"""
+  // ===== 知识库云端更新（知识库编辑口令 或 管理白名单 均可）=====
   function kbReq(path, opts) {
     return fetch(path, Object.assign({ headers: token ? { 'X-API-Token': token } : {} }, opts || {}))
       .then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); });
@@ -409,15 +465,64 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       if (r.s !== 200) { $('kbMsg').textContent = '同步失败：' + (r.d.detail || r.s); return; }
       $('kbMsg').textContent = '同步完成：' + JSON.stringify(r.d.result || {});
     });
-  });
+  });"""
 
-  if (token) load();
+# 把占位符替换成真实卡片/脚本（管理员台沿用既有完整页面，仅 KB 部分走单一来源）
+ADMIN_HTML = ADMIN_HTML.replace('<!--KB_CARD-->', KB_UPDATE_CARD).replace('//__KB_JS__', KB_UPDATE_JS)
+
+# 独立知识库编辑台：只含口令输入 + KB 更新卡片，不暴露任何运营数据
+KB_CONSOLE_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>阿卡莉 · 知识库更新台</title>
+__CSS__
+</head>
+<body>
+  <h1>阿卡莉 · 知识库更新台</h1>
+  <div class="sub">独立编辑口令（<span class="mono">FX_KB_EDITOR_TOKENS</span>）—— 仅可更新知识库，无法查看用量/账号等运营数据。</div>
+
+  <div class="card">
+    <h2>访问口令 <span class="tag">必填，仅存本机浏览器</span></h2>
+    <div class="row">
+      <input id="tok" type="password" placeholder="粘贴知识库编辑口令（如 glz123）">
+      <button id="save">保存并加载</button>
+      <span id="who"></span>
+    </div>
+    <div class="msg" id="err"></div>
+  </div>
+
+__KB_CARD__
+
+  <div class="foot">
+    本页口令只开放知识库上传 / 增量重建 / 对象存储同步；越权调用其它接口会被拒绝（403）。
+  </div>
+
+<script>
+(function () {
+  var KEY = 'akali_kb_token';
+  var $ = function (id) { return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search).get('token');
+  var token = qs || '';
+  try { token = token || localStorage.getItem(KEY) || localStorage.getItem('arkly_api_token') || ''; } catch (e) {}
+  if (token) { try { localStorage.setItem(KEY, token); } catch (e) {} }
+  $('tok').value = token;
+  $('save').addEventListener('click', function () {
+    token = $('tok').value.trim();
+    try { localStorage.setItem(KEY, token); } catch (e) {}
+    $('who').innerHTML = '<span class="pill on">已连接</span>';
+  });
+__KB_JS__
 })();
 </script>
 </body>
-</html>
-"""
+</html>""".replace('__CSS__', PAGE_CSS).replace('__KB_CARD__', KB_UPDATE_CARD).replace('__KB_JS__', KB_UPDATE_JS)
 
 
 def admin_page() -> HTMLResponse:
     return HTMLResponse(ADMIN_HTML)
+
+
+def kb_console_page() -> HTMLResponse:
+    return HTMLResponse(KB_CONSOLE_HTML)

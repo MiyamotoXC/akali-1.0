@@ -848,9 +848,14 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 from core import users as _users   # 账号体系：uid / 口令 / 准入总开关，全部由 .env 控制
 _API_TOKEN = _users.owner_token()   # 优先级 AKALI_OWNER_TOKEN → AKALI_INVITE_CODE
 
+# 独立的知识库编辑口令白名单（与 AKALI_ADMIN_UIDS 完全独立、权限更窄）：
+# 只开放 /api/admin/kb* 三个接口，越权调用其它接口一律 403。多个用逗号分隔。
+# 默认含 glz123（用户口径 2026-10-22）；可用 FX_KB_EDITOR_TOKENS 覆盖。
+KB_EDITOR_TOKENS = {t.strip() for t in os.environ.get('FX_KB_EDITOR_TOKENS', 'glz123').split(',') if t.strip()}
+
 # 放行路径：页面 / 静态资源 / 认证状态探测（前端据此决定是否弹 token 输入框）
 _AUTH_PUBLIC_PREFIXES = ("/kb/", "/avatar/", "/icons/", "/manual-imgs/")
-_AUTH_PUBLIC_EXACT = ("/", "/admin", "/api/auth/status", "/api/register",
+_AUTH_PUBLIC_EXACT = ("/", "/admin", "/kbconsole", "/api/auth/status", "/api/register",
                       "/api/heartbeat", "/manual")
 
 # 回环地址：仅在**本地模式**下免口令。云端模式下 Host 为 127.0.0.1 只代表
@@ -886,6 +891,17 @@ async def api_token_auth(request, call_next):
             # header 优先（推荐）；URL 参数用于分享带口令的链接，代价是会进访问日志，
             # 故云端 nginx 不记录 query string（见 deploy/nginx.conf）
             token = request.headers.get('x-api-token') or request.query_params.get('token')
+            # 独立的知识库编辑口令：只放行 /api/admin/kb* 接口，越权一律 403（仅可更新知识库）
+            if token and token in KB_EDITOR_TOKENS:
+                if path.startswith('/api/admin/kb'):
+                    request.state.uid = '_kb_editor'
+                    request.state.kb_editor = True
+                    request.state.user = {}
+                    return await call_next(request)
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    {"detail": "该口令仅可用于知识库更新接口", "reason": "kb_editor_scope"},
+                    status_code=403)
             # 账号判定（用户口径 2026-09-25）：口令 → uid，并区分「总开关关闭 / 口令无效」，
             # 这样"关掉其他所有用户"时对方能看到明确原因，而不是笼统的 401。
             _res = _users.auth(token)
@@ -959,6 +975,20 @@ def _require_admin(request: Request) -> str:
     if not _users.is_admin(uid):
         raise HTTPException(status_code=403, detail='仅开发者侧账号可操作（需在 AKALI_ADMIN_UIDS 白名单内）')
     return uid
+
+
+def _require_kb_editor(request: Request) -> str:
+    """知识库编辑闸：管理白名单(admin) 或 独立的知识库编辑口令(KB_EDITOR_TOKENS) 均可。
+
+    独立编辑口令只被中间件放行在 /api/admin/kb* 上（uid='_kb_editor'），此处再确认，
+    保证越权调用运营接口时 _require_admin 仍会 403。
+    """
+    uid = str(getattr(request.state, 'uid', '') or '')
+    if uid == '_kb_editor':
+        return uid
+    if _users.is_admin(uid):
+        return uid
+    raise HTTPException(status_code=403, detail='仅知识库编辑白名单可操作')
 
 
 @app.get("/api/admin/accounts")
@@ -1156,6 +1186,17 @@ async def admin_console_page():
     """
     from admin_console import admin_page
     return admin_page()
+
+
+@app.get("/kbconsole")
+async def kb_editor_console_page():
+    """知识库编辑台（独立口令，如 glz123）：只暴露知识库上传/重建/同步，不暴露运营数据。
+
+    页面本身不含数据，故加入免鉴权名单（_AUTH_PUBLIC_EXACT）；真正操作由 /api/admin/kb*
+    提供，那些接口认 管理白名单 或 独立的知识库编辑口令（KB_EDITOR_TOKENS）。
+    """
+    from admin_console import kb_console_page
+    return kb_console_page()
 
 
 @app.get("/api/me")
@@ -3586,7 +3627,7 @@ async def api_admin_kb_upload(request: Request,
     - dest：相对 知识库 的目标子目录（如 '攻略/7 主题攻略-进阶玩法篇'）；空=知识库根。
     - rebuild：true 时上传完成后后台增量重建向量库（仅当上传了 docx/md 才有意义）。
     文件落盘后知识库数据按 mtime 自动重读，无需重启。"""
-    _require_admin(request)
+    _require_kb_editor(request)
     written = []
     for f in files:
         target = _kb_safe_target(dest, f.filename or "")
@@ -3613,7 +3654,7 @@ async def api_admin_kb_upload(request: Request,
 @app.post("/api/admin/kb_rebuild")
 def api_admin_kb_rebuild(request: Request):
     """白名单账号手动触发增量重建（不传文件，例如对象存储同步后或服务器端直接改了源）。"""
-    _require_admin(request)
+    _require_kb_editor(request)
     if _KB_REBUILD["running"]:
         return {"ok": False, "msg": "重建正在进行中"}
     _thr.Thread(target=_kb_rebuild_worker, daemon=True).start()
@@ -3623,7 +3664,7 @@ def api_admin_kb_rebuild(request: Request):
 @app.get("/api/admin/kb_rebuild_status")
 def api_admin_kb_rebuild_status(request: Request):
     """轮询重建进度。"""
-    _require_admin(request)
+    _require_kb_editor(request)
     with _KB_REBUILD_LOCK:
         return {"running": _KB_REBUILD["running"], "done": _KB_REBUILD["done"],
                 "log": _KB_REBUILD["log"]}
