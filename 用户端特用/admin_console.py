@@ -74,7 +74,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     <div class="msg" id="err"></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="cardUsage">
     <h2>用量统计 <span class="tag" id="usageMeta">每 uid 消耗</span></h2>
     <div class="row" style="margin-bottom:10px">
       <label for="usageDay">查看日期：</label>
@@ -83,12 +83,12 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     <div id="usage"></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="cardAcct">
     <h2>账号与准入 <span class="tag">开关在 .env · 用户表在 users.json</span></h2>
     <div id="acct"></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="cardRoutes">
     <h2>路由闸门 <span class="tag">前置闸门 / 正则判据 · 处置与退场条件（用户口径 2026-10-05）</span></h2>
     <div class="row" style="margin-bottom:10px">
       <label for="rKind">筛选：</label>
@@ -327,7 +327,8 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   }
 
   function load() {
-    if (!token) { $('err').textContent = '请先填写口令，或用 /admin?token=<开发者口令> 打开（可存为书签，免每次输入）。'; return; }
+    if (!token) { $('err').textContent = '请先填写口令，或用 /admin?token=<口令> 打开（可存为书签，免每次输入）。'; return; }
+    if (!IS_ADMIN) return;  // 仅知识库编辑：不拉运营数据，避免 403 噪声
     loadUsage(null);
     loadRoutes($('rKind').value);
     req('/api/admin/accounts').then(function (r) { if (r.s === 200) renderAcct(r.d); });
@@ -339,13 +340,34 @@ ADMIN_HTML = r"""<!DOCTYPE html>
   $('save').addEventListener('click', function () {
     token = $('tok').value.trim();
     try { localStorage.setItem(KEY, token); } catch (e) {}
-    load();
+    start();
   });
   $('reload').addEventListener('click', load);
 
   //__KB_JS__
 
-  if (token) load();
+  // 探测身份：管理员加载全部（用量/账号/路由/知识库）；知识库编辑口令只显示知识库卡片
+  var IS_ADMIN = true;
+  function applyRole(st) {
+    if (!st) return;
+    if (!st.is_admin) {
+      IS_ADMIN = false;
+      ['cardUsage', 'cardAcct', 'cardRoutes'].forEach(function (id) {
+        var el = document.getElementById(id); if (el) el.style.display = 'none';
+      });
+      var sub = document.querySelector('.sub');
+      if (sub) sub.innerHTML = '知识库编辑台 —— 仅可更新知识库（独立编辑口令），无法查看用量/账号等运营数据。';
+      $('who').innerHTML = '<span class="pill on">已连接（仅知识库）</span>';
+    }
+  }
+  function start() {
+    if (!token) { $('err').textContent = '请先填写口令，或用 /admin?token=<口令> 打开（可存为书签，免每次输入）。'; return; }
+    fetch('/api/auth/status', { headers: token ? { 'X-API-Token': token } : {} })
+      .then(function (r) { return r.json(); })
+      .then(function (st) { applyRole(st); if (IS_ADMIN) load(); })
+      .catch(function () { if (IS_ADMIN) load(); });
+  }
+  if (token) start();
 })();
 </script>
 </body>
@@ -353,47 +375,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
 """
 
 
-# ==================== 知识库云端更新：单一事实来源（管理员台 与 独立编辑台 共用）====================
-PAGE_CSS = r"""<style>
-  :root { --bg:#f5f2ea; --card:#fffdf8; --line:#e2dbcc; --ink:#3d3830;
-          --soft:#8b8272; --accent:#6b8caa; --warn:#c05050; }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:20px; background:var(--bg); color:var(--ink);
-         font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
-  h1 { font-size:19px; margin:0 0 4px; }
-  .sub { color:var(--soft); font-size:13px; margin-bottom:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
-          padding:14px 16px; margin-bottom:16px; }
-  .card h2 { font-size:15px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
-  .card h2 .tag { font-size:11px; font-weight:400; color:var(--soft);
-                  border:1px solid var(--line); border-radius:8px; padding:1px 7px; }
-  table { width:100%; border-collapse:collapse; font-size:13px; }
-  th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line);
-          white-space:nowrap; }
-  th { color:var(--soft); font-weight:600; font-size:12px; }
-  tr:last-child td { border-bottom:none; }
-  tr.owner > td { background:#eef4f9; }
-  td.num { text-align:right; font-variant-numeric:tabular-nums; }
-  .bar { position:relative; height:7px; border-radius:4px; background:#eee7d9; min-width:60px; }
-  .bar > i { position:absolute; inset:0 auto 0 0; border-radius:4px; background:var(--accent); }
-  .bar.warn > i { background:var(--warn); }
-  .pill { display:inline-block; font-size:11px; border-radius:8px; padding:1px 7px;
-          border:1px solid var(--line); color:var(--soft); }
-  .pill.on { color:#3f7a4f; border-color:#bcd9c4; background:#f2faf4; }
-  .pill.off { color:var(--warn); border-color:#e6c3c3; background:#fdf4f4; }
-  .mono { font-family:ui-monospace,Consolas,monospace; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  button { font:inherit; padding:6px 13px; border:1px solid var(--accent); color:var(--accent);
-           background:transparent; border-radius:9px; cursor:pointer; }
-  button:hover { background:rgba(107,140,170,.08); }
-  input { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:9px;
-          background:#fff; min-width:230px; }
-  select { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:9px;
-           background:#fff; }
-  .msg { color:var(--warn); font-size:13px; }
-  .empty { color:var(--soft); font-size:13px; padding:8px 0; }
-  .foot { color:var(--soft); font-size:12px; margin-top:18px; }
-</style>"""
+# ==================== 知识库云端更新：单一事实来源（/admin 控制台内复用；权限分级由前端按 is_admin 控制显隐）====================
 
 KB_UPDATE_CARD = r"""  <div class="card">
     <h2>知识库云端更新 <span class="tag">独立编辑口令 / 管理白名单</span></h2>
@@ -470,59 +452,5 @@ KB_UPDATE_JS = r"""
 # 把占位符替换成真实卡片/脚本（管理员台沿用既有完整页面，仅 KB 部分走单一来源）
 ADMIN_HTML = ADMIN_HTML.replace('<!--KB_CARD-->', KB_UPDATE_CARD).replace('//__KB_JS__', KB_UPDATE_JS)
 
-# 独立知识库编辑台：只含口令输入 + KB 更新卡片，不暴露任何运营数据
-KB_CONSOLE_HTML = r"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>阿卡莉 · 知识库更新台</title>
-__CSS__
-</head>
-<body>
-  <h1>阿卡莉 · 知识库更新台</h1>
-  <div class="sub">独立编辑口令（<span class="mono">FX_KB_EDITOR_TOKENS</span>）—— 仅可更新知识库，无法查看用量/账号等运营数据。</div>
-
-  <div class="card">
-    <h2>访问口令 <span class="tag">必填，仅存本机浏览器</span></h2>
-    <div class="row">
-      <input id="tok" type="password" placeholder="粘贴知识库编辑口令（如 glz123）">
-      <button id="save">保存并加载</button>
-      <span id="who"></span>
-    </div>
-    <div class="msg" id="err"></div>
-  </div>
-
-__KB_CARD__
-
-  <div class="foot">
-    本页口令只开放知识库上传 / 增量重建 / 对象存储同步；越权调用其它接口会被拒绝（403）。
-  </div>
-
-<script>
-(function () {
-  var KEY = 'akali_kb_token';
-  var $ = function (id) { return document.getElementById(id); };
-  var qs = new URLSearchParams(location.search).get('token');
-  var token = qs || '';
-  try { token = token || localStorage.getItem(KEY) || localStorage.getItem('arkly_api_token') || ''; } catch (e) {}
-  if (token) { try { localStorage.setItem(KEY, token); } catch (e) {} }
-  $('tok').value = token;
-  $('save').addEventListener('click', function () {
-    token = $('tok').value.trim();
-    try { localStorage.setItem(KEY, token); } catch (e) {}
-    $('who').innerHTML = '<span class="pill on">已连接</span>';
-  });
-__KB_JS__
-})();
-</script>
-</body>
-</html>""".replace('__CSS__', PAGE_CSS).replace('__KB_CARD__', KB_UPDATE_CARD).replace('__KB_JS__', KB_UPDATE_JS)
-
-
 def admin_page() -> HTMLResponse:
     return HTMLResponse(ADMIN_HTML)
-
-
-def kb_console_page() -> HTMLResponse:
-    return HTMLResponse(KB_CONSOLE_HTML)

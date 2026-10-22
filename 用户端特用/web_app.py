@@ -855,7 +855,7 @@ KB_EDITOR_TOKENS = {t.strip() for t in os.environ.get('FX_KB_EDITOR_TOKENS', 'gl
 
 # 放行路径：页面 / 静态资源 / 认证状态探测（前端据此决定是否弹 token 输入框）
 _AUTH_PUBLIC_PREFIXES = ("/kb/", "/avatar/", "/icons/", "/manual-imgs/")
-_AUTH_PUBLIC_EXACT = ("/", "/admin", "/kbconsole", "/api/auth/status", "/api/register",
+_AUTH_PUBLIC_EXACT = ("/", "/admin", "/api/auth/status", "/api/register",
                       "/api/heartbeat", "/manual")
 
 # 回环地址：仅在**本地模式**下免口令。云端模式下 Host 为 127.0.0.1 只代表
@@ -945,16 +945,25 @@ async def auth_status(request: Request):
     meta = {"run_mode": runtime.run_mode(), "panel_store": runtime.panel_store(),
             "quota_dim": runtime.quota_key()}
     if not _API_TOKEN:
-        return {"auth_required": False, "authenticated": True, **meta}
+        return {"auth_required": False, "authenticated": True, "is_admin": True, **meta}
     host = (request.headers.get('host') or '').split(':')[0]
     if host in _LOOPBACK_HOSTS and not runtime.is_cloud():
-        return {"auth_required": True, "authenticated": True, "uid": _users.owner_uid(),
+        return {"auth_required": True, "authenticated": True, "is_admin": True,
+                "uid": _users.owner_uid(),
                 "role": "owner", "reason": "", **meta}  # 本机免口令（仅本地模式）
     token = request.headers.get('x-api-token') or request.query_params.get('token')
+    # 独立的知识库编辑口令（FX_KB_EDITOR_TOKENS，如 glz123）：只可更新知识库，非管理员
+    if token and token in KB_EDITOR_TOKENS:
+        return {"auth_required": True, "authenticated": True, "is_admin": False,
+                "uid": "_kb_editor", "role": "kb_editor", "reason": "",
+                "allow_other_users": _users.allow_other_users(),
+                "allow_register": _users.allow_register(),
+                "need_invite": bool(_users.register_invite()), **meta}
     res = _users.auth(token)
     return {"auth_required": True, "authenticated": res['ok'], **meta,
             "uid": res['uid'] if res['ok'] else '',
             "role": (res['user'] or {}).get('role', '') if res['ok'] else '',
+            "is_admin": (res['ok'] and _users.is_admin(res['uid'])),
             "allow_other_users": _users.allow_other_users(),
             # 前端据此决定遮罩上显示什么：能注册 → 提示"输入邀请码开始使用"；
             # 关了注册 → 只提示"输入口令"（老用户凭口令进）
@@ -1186,17 +1195,6 @@ async def admin_console_page():
     """
     from admin_console import admin_page
     return admin_page()
-
-
-@app.get("/kbconsole")
-async def kb_editor_console_page():
-    """知识库编辑台（独立口令，如 glz123）：只暴露知识库上传/重建/同步，不暴露运营数据。
-
-    页面本身不含数据，故加入免鉴权名单（_AUTH_PUBLIC_EXACT）；真正操作由 /api/admin/kb*
-    提供，那些接口认 管理白名单 或 独立的知识库编辑口令（KB_EDITOR_TOKENS）。
-    """
-    from admin_console import kb_console_page
-    return kb_console_page()
 
 
 @app.get("/api/me")
