@@ -66,10 +66,10 @@ try:
 except Exception as _e:
     print('[kb_sync] 跳过（%s）' % _mask(_e), flush=True)
 
-from typing import Optional   # 必须放在最前：函数签名的默认值（如 day: Optional[str] = None）
+from typing import Optional, List   # 必须放在最前：函数签名的默认值（如 day: Optional[str] = None）
                               # 是**定义时求值**的，放在文件后部会导致 NameError（曾因此在
                               # 生产崩过一次：admin_usage 定义在 import 之前 → 服务起不来）。
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
 from qwen_agent.agents import Assistant  # type: ignore
@@ -3516,6 +3516,117 @@ def api_admin_kb_sync(force: bool = True):
         print('[admin] 知识库同步失败：%s' % _mask(e, _API_TOKEN), flush=True)
         _d = '' if runtime.is_cloud() else '%s: %s' % (type(e).__name__, _mask(e, _API_TOKEN))
         return {'ok': False, 'error': '知识库同步失败', 'detail': _d}
+
+
+# ==================== 知识库云端更新（白名单：AKALI_ADMIN_UIDS）====================
+# 让白名单内的账号通过控制台/接口直接把文件写进服务器 知识库，可触发增量重建。
+# 知识库数据本身是 mtime 感知加载（knowledge._load_guide_qa / _PVP_CACHE），
+# 文件落盘后下次查询自动重读，无需重启容器。
+import subprocess as _sp
+import threading as _thr
+
+_KB_REBUILD = {"running": False, "log": [], "done": None}
+_KB_REBUILD_LOCK = _thr.Lock()
+
+# 允许上传进 知识库 的扩展名（避免上传 .py/.env 等可执行/敏感文件）
+_KB_ALLOWED_EXT = (".docx", ".md", ".json", ".npz", ".txt", ".xlsx")
+_KB_MAX_BYTES = 300 * 1024 * 1024  # 单文件上限 300MB（docx 最大约 76MB）
+
+
+def _kb_safe_target(dest_dir: str, filename: str):
+    """把 dest_dir（相对 知识库 的子目录）+ 上传文件名解析成 知识库 内的安全绝对路径。
+    任何越界（../ 逃逸、非法扩展名）一律返回 None。"""
+    dest_dir = (dest_dir or "").replace("\\", "/").strip("/")
+    base = os.path.normpath(os.path.join(KB_STATIC_DIR, dest_dir)) if dest_dir else KB_STATIC_DIR
+    if base != KB_STATIC_DIR and not base.startswith(KB_STATIC_DIR + os.sep):
+        return None
+    fname = os.path.basename(filename)  # 丢弃上传名里的任何路径成分
+    if not fname:
+        return None
+    if os.path.splitext(fname)[1].lower() not in _KB_ALLOWED_EXT:
+        return None
+    target = os.path.normpath(os.path.join(base, fname))
+    if not (target.startswith(KB_STATIC_DIR + os.sep) or target == KB_STATIC_DIR):
+        return None
+    return target
+
+
+def _kb_rebuild_worker():
+    """后台增量重建套B（md→索引→agent库→QA库→向量库），进度写入 _KB_REBUILD。"""
+    with _KB_REBUILD_LOCK:
+        _KB_REBUILD["running"] = True
+        _KB_REBUILD["log"] = []
+        _KB_REBUILD["done"] = None
+    try:
+        build_dir = os.path.join(_PROJECT_ROOT, "开发者入口", "build")
+        entry = os.path.join(build_dir, "构建入口.py")
+        r = _sp.run([sys.executable, entry, "--suite", "b"], cwd=build_dir,
+                   capture_output=True, text=True, encoding="utf-8", timeout=1800)
+        lines = [l for l in (r.stdout or "").splitlines() if l.strip()][-30:]
+        if r.stderr:
+            lines += ["[stderr]", (r.stderr or "")[-500:]]
+        with _KB_REBUILD_LOCK:
+            _KB_REBUILD["log"] = lines
+            _KB_REBUILD["done"] = "ok" if r.returncode == 0 else ("err:%d" % r.returncode)
+    except Exception as e:
+        with _KB_REBUILD_LOCK:
+            _KB_REBUILD["log"] = ["重建异常：%s" % _mask(e, _API_TOKEN)]
+            _KB_REBUILD["done"] = "exception"
+    finally:
+        with _KB_REBUILD_LOCK:
+            _KB_REBUILD["running"] = False
+
+
+@app.post("/api/admin/kb_upload")
+async def api_admin_kb_upload(request: Request,
+                              files: List[UploadFile] = File(...),
+                              dest: str = Form(""),
+                              rebuild: bool = Form(False)):
+    """白名单账号上传文件到服务器 知识库（绕过 ssh/scp 的云端更新入口）。
+    - dest：相对 知识库 的目标子目录（如 '攻略/7 主题攻略-进阶玩法篇'）；空=知识库根。
+    - rebuild：true 时上传完成后后台增量重建向量库（仅当上传了 docx/md 才有意义）。
+    文件落盘后知识库数据按 mtime 自动重读，无需重启。"""
+    _require_admin(request)
+    written = []
+    for f in files:
+        target = _kb_safe_target(dest, f.filename or "")
+        if not target:
+            raise HTTPException(status_code=400,
+                                detail="非法目标路径或扩展名：%s（dest=%r）" % (f.filename, dest))
+        try:
+            data = await f.read()
+        except Exception as e:
+            raise HTTPException(status_code=400, detail="读取上传失败：%s" % _mask(e, _API_TOKEN))
+        if len(data) > _KB_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="文件超过 300MB 上限：%s" % f.filename)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".upload.tmp"
+        with open(tmp, "wb") as fp:
+            fp.write(data)
+        os.replace(tmp, target)  # 原子替换，mtime 更新 → 触发知识库重读
+        written.append(os.path.relpath(target, KB_STATIC_DIR).replace(os.sep, "/"))
+    if rebuild and not _KB_REBUILD["running"]:
+        _thr.Thread(target=_kb_rebuild_worker, daemon=True).start()
+    return {"ok": True, "written": written, "rebuild_started": bool(rebuild)}
+
+
+@app.post("/api/admin/kb_rebuild")
+def api_admin_kb_rebuild(request: Request):
+    """白名单账号手动触发增量重建（不传文件，例如对象存储同步后或服务器端直接改了源）。"""
+    _require_admin(request)
+    if _KB_REBUILD["running"]:
+        return {"ok": False, "msg": "重建正在进行中"}
+    _thr.Thread(target=_kb_rebuild_worker, daemon=True).start()
+    return {"ok": True, "msg": "已启动增量重建（套B）"}
+
+
+@app.get("/api/admin/kb_rebuild_status")
+def api_admin_kb_rebuild_status(request: Request):
+    """轮询重建进度。"""
+    _require_admin(request)
+    with _KB_REBUILD_LOCK:
+        return {"running": _KB_REBUILD["running"], "done": _KB_REBUILD["done"],
+                "log": _KB_REBUILD["log"]}
 
 
 # 节庆主题（用户口径 2026-09-25 → 2026-09-27 升级为数据驱动注册表）：

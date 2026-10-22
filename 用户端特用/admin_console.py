@@ -109,6 +109,33 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <div class="card">
+    <h2>知识库云端更新 <span class="tag">白名单 AKALI_ADMIN_UIDS</span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <input id="kbFile" type="file" multiple>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <label for="kbDest">目标子目录：</label>
+      <select id="kbDest">
+        <option value="">知识库根</option>
+        <option value="攻略/7 主题攻略-进阶玩法篇">攻略/7 主题攻略-进阶玩法篇</option>
+        <option value="攻略_md">攻略_md</option>
+        <option value="llm">llm（向量库/QA库/Agent库）</option>
+        <option value="底层数据/产物">底层数据/产物</option>
+      </select>
+      <label><input type="checkbox" id="kbRebuild"> 上传后增量重建向量库</label>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <button id="kbUpload">上传到云端</button>
+      <button id="kbRebuildBtn">仅增量重建（不传文件）</button>
+      <button id="kbSyncBtn">触发对象存储同步</button>
+    </div>
+    <div id="kbMsg" class="msg"></div>
+    <pre id="kbLog" style="white-space:pre-wrap;font-size:12px;color:var(--soft);max-height:220px;overflow:auto"></pre>
+    <div class="empty">说明：白名单账号（AKALI_ADMIN_UIDS）可直接把文件写进服务器知识库，免去 ssh/scp。
+      知识库按 mtime 自动重读，无需重启。上传 docx 后勾选「重建」会增量重建向量库（消耗 LLM/embedding）。</div>
+  </div>
+
   <div class="foot">
     用户相关的内容只可读（用户侧仅 /api/me）；本页所有数据来自 /api/admin/*，均受白名单限制。
   </div>
@@ -340,6 +367,50 @@ ADMIN_HTML = r"""<!DOCTYPE html>
     load();
   });
   $('reload').addEventListener('click', load);
+
+  // ===== 知识库云端更新 =====
+  function kbReq(path, opts) {
+    return fetch(path, Object.assign({ headers: token ? { 'X-API-Token': token } : {} }, opts || {}))
+      .then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); });
+  }
+  function kbPoll() {
+    kbReq('/api/admin/kb_rebuild_status').then(function (r) {
+      if (r.s !== 200) return;
+      var st = r.d || {};
+      $('kbLog').textContent = (st.log || []).join('\n');
+      if (st.running) setTimeout(kbPoll, 1500);
+    });
+  }
+  $('kbUpload').addEventListener('click', function () {
+    var inp = $('kbFile');
+    if (!inp.files.length) { $('kbMsg').textContent = '请先选择文件。'; return; }
+    var fd = new FormData();
+    for (var i = 0; i < inp.files.length; i++) fd.append('files', inp.files[i]);
+    fd.append('dest', $('kbDest').value);
+    fd.append('rebuild', $('kbRebuild').checked ? 'true' : 'false');
+    $('kbMsg').textContent = '上传中…';
+    fetch('/api/admin/kb_upload', { method: 'POST', headers: token ? { 'X-API-Token': token } : {}, body: fd })
+      .then(function (r) { return r.json().then(function (d) { return { s: r.status, d: d }; }); })
+      .then(function (r) {
+        if (r.s !== 200) { $('kbMsg').textContent = '上传失败：' + (r.d.detail || r.s); return; }
+        $('kbMsg').textContent = '已写入：' + (r.d.written || []).join('、') + (r.d.rebuild_started ? '（已启动重建）' : '');
+        if (r.d.rebuild_started) kbPoll();
+      })
+      .catch(function (e) { $('kbMsg').textContent = '上传失败：' + e; });
+  });
+  $('kbRebuildBtn').addEventListener('click', function () {
+    kbReq('/api/admin/kb_rebuild', { method: 'POST' }).then(function (r) {
+      if (r.s !== 200) { $('kbMsg').textContent = '操作失败：' + (r.d.detail || r.s); return; }
+      $('kbMsg').textContent = (r.d.msg || '已启动重建'); kbPoll();
+    });
+  });
+  $('kbSyncBtn').addEventListener('click', function () {
+    kbReq('/api/admin/kb_sync', { method: 'POST' }).then(function (r) {
+      if (r.s !== 200) { $('kbMsg').textContent = '同步失败：' + (r.d.detail || r.s); return; }
+      $('kbMsg').textContent = '同步完成：' + JSON.stringify(r.d.result || {});
+    });
+  });
+
   if (token) load();
 })();
 </script>
