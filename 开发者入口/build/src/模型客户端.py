@@ -30,8 +30,8 @@ _PROVIDERS = {
     'dashscope': ('https://dashscope.aliyuncs.com/compatible-mode/v1', 'DASHSCOPE_API_KEY'),
 }
 
-# 从 .env 读取服务商（默认 agicto）
-provider = os.environ.get('LLM_PROVIDER', 'agicto').strip().lower()
+# 从 .env 读取服务商（默认 dashscope）
+provider = os.environ.get('LLM_PROVIDER', 'dashscope').strip().lower()
 if provider not in _PROVIDERS:
     raise ValueError(f"LLM_PROVIDER 无效：{provider}（可选：{'/'.join(_PROVIDERS)}）")
 
@@ -42,7 +42,7 @@ MODEL_SERVER, API_KEY_VAR = _PROVIDERS[provider]
 api_key = os.getenv(API_KEY_VAR)
 
 # 从 .env 读取模型名
-model = os.environ.get('LLM_MODEL', 'qwen-plus')
+model = os.environ.get('LLM_MODEL', 'qwen3.8-flash')
 
 # 思考模式开关（.env LLM_ENABLE_THINKING，默认 0 关闭）：
 # qwen3 系列混合思考模型非流式调用必须显式关闭思考模式，否则上游返回 400

@@ -211,9 +211,9 @@ RAG 知识检索兜底（tools/knowledge.py → 攻略QA库/向量库）→ 最�
 
 | 变量 | 必填 | 说明 |
 |------|------|------|
-| `LLM_PROVIDER` | 是 | 服务商：`agicto` / `dashscope` |
-| `AGICTO_API_KEY` / `DASHSCOPE_API_KEY` | 视情况 | 按服务商填对应密钥 |
-| `LLM_MODEL` | 否 | 模型名，默认 `qwen-plus` |
+| `LLM_PROVIDER` | 是 | 服务商：`dashscope`（默认，阿里云百炼 qwen 系列）/ `agicto` |
+| `DASHSCOPE_API_KEY` / `AGICTO_API_KEY` | 视情况 | 按服务商填对应密钥 |
+| `LLM_MODEL` | 否 | 模型名，默认 `qwen3.8-flash` |
 | `LLM_ENABLE_THINKING` | 否 | 思考模式开关，默认 `0`（qwen3 非流式必须关闭） |
 | `EMBEDDING_MODEL` | 否 | 向量模型，默认 `text-embedding-v4` |
 | `HOST` / `PORT` | 否 | 监听地址，默认 `127.0.0.1:8000` |
@@ -222,9 +222,9 @@ RAG 知识检索兜底（tools/knowledge.py → 攻略QA库/向量库）→ 最�
 | `AKALI_CHAT_ENABLED` | 否 | `0` 禁用聊天功能 |
 | `KNOWLEDGE_BASE_DIR` / `RAW_DATA_OUTPUT_PATH` / `DATA_OUTPUT_PATH` | 否 | 开发者数据管线路径覆盖（默认指向 `知识库/`） |
 | `FX_CLOUD_MODE` | 否 | 旧版配额开关别名：未设时跟随 `AKALI_RUN_MODE`（默认 cloud，即云端多用户+配额生效）；`on` 显式开启、`off` 可强制关闭配额（运行模式由 `AKALI_RUN_MODE` 决定） |
-| `FX_QUOTA_FREE` | 否 | 免费档每周期（周四→下周四）token 上限（默认 300000＝30w；设 0 = 不限量） |
-| `FX_QUOTA_PAID` | 否 | 付费档每周期（周四→下周四）token 上限（默认 300000＝30w；设 0 = 不限量） |
-| `FX_QUOTA_WHITELIST` | 否 | 白名单每周期（周四→下周四）token 上限（默认 300000＝30w；类似开发者但可调；设 0 = 不限量） |
+| `FX_QUOTA_FREE` | 否 | 免费档每周期（周四→下周四）token 上限（默认 3000000＝300w；设 0 = 不限量） |
+| `FX_QUOTA_PAID` | 否 | 付费档每周期（周四→下周四）token 上限（默认 3000000＝300w；设 0 = 不限量） |
+| `FX_QUOTA_WHITELIST` | 否 | 白名单每周期（周四→下周四）token 上限（默认 3000000＝300w；类似开发者但可调；设 0 = 不限量） |
 | `FX_QUOTA_WHITELIST_KEYS` | 否 | 白名单：逗号分隔的 IP/uid 列表，名单内走白名单额度（类似开发者，独立可调，不参与 free/paid 检测） |
 | `FX_QUOTA_BACKEND` | 否 | 配额存储后端：`memory`/`local`/`redis`（云端默认 `redis`，连不上自动降级 `memory` 并告警） |
 | `FX_QUOTA_DIR` | 否 | `local` 后端落盘目录（JSON）；空=纯内存，重启清零 |
@@ -277,7 +277,7 @@ git push
 
 项目默认即**云端多用户模式**（`AKALI_RUN_MODE=cloud`，缺省时也默认 cloud）；如需纯本地单机，显式设 `AKALI_RUN_MODE=local` 回滚（此时配额不闸控）。设计细节见 [`云端部署运维.md`](云端部署运维.md)。
 
-配额按 **token 计量**、**每周期（周四 00:00 → 下周四 00:00）** 刷新：各档上限 `FX_QUOTA_FREE/PAID/WHITELIST`（默认均 30w token）；超限停用 LLM、基础工具（查询/计算/攻略）照常、**下周四零点自动恢复**。状态建议用 `redis` 后端（跨实例/重启不丢）。
+配额按 **token 计量**、**每周期（周四 00:00 → 下周四 00:00）** 刷新：各档上限 `FX_QUOTA_FREE/PAID/WHITELIST`（默认均 300w token）；超限停用 LLM、基础工具（查询/计算/攻略）照常、**下周四零点自动恢复**。状态建议用 `redis` 后端（跨实例/重启不丢）。
 
 ---
 

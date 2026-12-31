@@ -187,9 +187,9 @@ def quota_key() -> str:
 def quota_daily_tok() -> int:
     """每 IP 每周期（周四→下周四）token 总量上限（输入+输出），对应免费档 FX_QUOTA_FREE（**实时读 .env**）。"""
     try:
-        return max(0, int(live_env('FX_QUOTA_FREE', default='300000')))
+        return max(0, int(live_env('FX_QUOTA_FREE', default='3000000')))
     except (TypeError, ValueError):
-        return 300000
+        return 3000000
 
 
 # ---------------- 准入（邀请口令） ----------------

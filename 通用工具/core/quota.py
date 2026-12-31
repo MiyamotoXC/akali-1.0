@@ -13,9 +13,9 @@
 限额口径：
     每个周期（周四 → 下周四）token 总量（输入 + 输出）/ IP。各档额度直接读 env（0 = 不限量，可随意设置）：
         developer（开发者本人）→ 恒不限量
-        whitelist（白名单）    → FX_QUOTA_WHITELIST（默认 300000＝30w，类似开发者但可调限量）
-        paid（付费用户）       → FX_QUOTA_PAID（默认 300000＝30w）
-        free（免费用户）       → FX_QUOTA_FREE（默认 300000＝30w）
+        whitelist（白名单）    → FX_QUOTA_WHITELIST（默认 3000000＝300w，类似开发者但可调限量）
+        paid（付费用户）       → FX_QUOTA_PAID（默认 3000000＝300w）
+        free（免费用户）       → FX_QUOTA_FREE（默认 3000000＝300w）
     计费换算仍照 Qwen 定价给出参考成本（仅展示，不参与闸控）：
         输入 0.0024 元/千 token；输出 0.0144 元/千 token
 
@@ -80,18 +80,18 @@ def _env_int_live(name: str, default: int) -> int:
 
 
 def quota_free() -> int:
-    """免费档每周期（周四→下周四）token 上限（实时；默认 300000＝30w；0 = 不限量）。"""
-    return _env_int_live('FX_QUOTA_FREE', 300000)
+    """免费档每周期（周四→下周四）token 上限（实时；默认 3000000＝300w；0 = 不限量）。"""
+    return _env_int_live('FX_QUOTA_FREE', 3000000)
 
 
 def quota_paid() -> int:
-    """付费档每周期 token 上限（实时；默认 300000＝30w；0 = 不限量）。"""
-    return _env_int_live('FX_QUOTA_PAID', 300000)
+    """付费档每周期 token 上限（实时；默认 3000000＝300w；0 = 不限量）。"""
+    return _env_int_live('FX_QUOTA_PAID', 3000000)
 
 
 def quota_whitelist() -> int:
-    """白名单每周期 token 上限（实时；默认 300000＝30w；0 = 不限量）。"""
-    return _env_int_live('FX_QUOTA_WHITELIST', 300000)
+    """白名单每周期 token 上限（实时；默认 3000000＝300w；0 = 不限量）。"""
+    return _env_int_live('FX_QUOTA_WHITELIST', 3000000)
 
 
 def whitelist_keys() -> set:

@@ -5,7 +5,7 @@ LLM 客户端配置模块（qwen_agent / OpenAI 兼容接口）
 配置来源（全部本地 .env 读取）：
 - LLM_PROVIDER：服务商（agicto / dashscope），决定接口地址与读取哪个 API Key 变量
 - AGICTO_API_KEY / DASHSCOPE_API_KEY：API Key（按所选服务商读取其一）
-- LLM_MODEL：模型名（默认 qwen-plus）
+- LLM_MODEL：模型名（默认 qwen3.8-flash）
 - LLM_ENABLE_THINKING：思考模式开关（默认 0 关闭）
 
 qwen_agent 的 Assistant 接受 LLM 配置字典，走 OpenAI 兼容接口，支持 function calling。
@@ -26,8 +26,8 @@ _PROVIDERS = {
     'dashscope': ('https://dashscope.aliyuncs.com/compatible-mode/v1', 'DASHSCOPE_API_KEY'),
 }
 
-# 从 .env 读取服务商（默认 agicto）
-provider = os.environ.get('LLM_PROVIDER', 'agicto').strip().lower()
+# 从 .env 读取服务商（默认 dashscope）
+provider = os.environ.get('LLM_PROVIDER', 'dashscope').strip().lower()
 if provider not in _PROVIDERS:
     raise ValueError(f"LLM_PROVIDER 无效：{provider}（可选：{'/'.join(_PROVIDERS)}）")
 
@@ -38,7 +38,7 @@ MODEL_SERVER, API_KEY_VAR = _PROVIDERS[provider]
 api_key = os.getenv(API_KEY_VAR)
 
 # 从 .env 读取模型名
-model = os.environ.get('LLM_MODEL', 'qwen-plus')
+model = os.environ.get('LLM_MODEL', 'qwen3.8-flash')
 
 # 思考模式开关（.env LLM_ENABLE_THINKING，默认 0 关闭）：
 # qwen3 系列混合思考模型非流式调用必须显式关闭思考模式，否则上游返回 400
