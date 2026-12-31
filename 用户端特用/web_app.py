@@ -2064,46 +2064,6 @@ def _strip_avatar_marker(text: str) -> str:
     return _AVATAR_PATTERN.sub('', text).strip()
 
 
-def _extract_raw_skills(tool_outputs) -> str:
-    """从工具输出中提取「技能描述」原文段（query_ship_info 返回的角色技能原始描述）。
-
-    用于后端强制：技能描述必须是知识库原文（含■①②③【】与完整倍率），
-    不允许 LLM 自行概括/改写。提取到则原样追加到回复末尾。
-    返回技能段原文（从 [旗舰技] 起），无则空串。
-    """
-    if not tool_outputs:
-        return ""
-    for out in tool_outputs:
-        if not out or '技能描述' not in out:
-            continue
-        start = out.find('技能描述')
-        section = out[start:]
-        end = section.find('---------------------')
-        if end != -1:
-            section = section[:end]
-        # 去掉行首缩进（工具输出用 2 空格缩进，还原为原文）
-        lines = [ln.strip() if ln.strip() else '' for ln in section.splitlines()]
-        # 去掉首行标题（"技能描述 ---"）
-        while lines and (not lines[0] or '技能描述' in lines[0]):
-            lines.pop(0)
-        text = '\n'.join(lines).strip()
-        # 还原 raw 技能文本里的字面 \n 为真实换行（数据源将换行存为 \\n）
-        text = text.replace('\\n', '\n')
-        return text
-    return ""
-
-
-def _reply_has_raw_skills(reply: str, raw_skills: str) -> bool:
-    """判断回复中是否已包含技能原文的关键行（含■的原文行），避免重复粘贴。"""
-    if not reply or not raw_skills:
-        return False
-    key_lines = [ln for ln in raw_skills.splitlines() if '■' in ln or '【' in ln]
-    if not key_lines:
-        return False
-    # 任一关键原文行出现在回复中即视为已含原文
-    return any(ln in reply for ln in key_lines)
-
-
 def _extract_guide_lib(texts) -> str:
     """从回复或工具输出中提取 <<GUIDE_LIB>> 标记的聚焦关键词（无则空串）。
     空标记 <<GUIDE_LIB>> 返回占位符 '*'，前端视为打开全部攻略面板。"""
@@ -3039,9 +2999,6 @@ def _chat_impl(req: ChatRequest):
         if not _has_guide_intent(req.message):
             guide_files = []
             guide_lib = ""
-        # 技能描述原文兜底：query_ship_info 返回的原始技能描述（含■①②③【】与完整倍率），
-        # 若 LLM 在回复里自行概括/改写，则用工具输出的原文强制追加，保证用户看到的是知识库原文
-        raw_skills = _extract_raw_skills(tool_outputs)
         # 角色缺失强制拦截：工具输出含"未找到"（真不存在或信息不全等同不存在）时，
         # 回复只保留该提示，不输出任何其他内容/计算（中止任何相关操作）
         not_found = None
@@ -3102,10 +3059,6 @@ def _chat_impl(req: ChatRequest):
             suggestions = []
             fill_form = []
             encounter_form = []
-        # 技能原文追加（仅当确实查了角色且回复里没有完整原文时——避免重复粘贴）
-        if raw_skills and not _reply_has_raw_skills(clean_reply, raw_skills):
-            clean_reply = clean_reply.rstrip()
-            clean_reply += "\n\n【技能描述（原文）】\n" + raw_skills
         # LLM 输出审查（最后一道）：生成内容涉其他游戏/涉政违禁/越界情色 → 整条替换为
         # 对应固定报错回复，绝不透传；替换发生在写历史前，违规内容不进会话上下文。
         clean_reply = _audit_llm_reply(clean_reply, req.message, _chat_ctx.get('target'))

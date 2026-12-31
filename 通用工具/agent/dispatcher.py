@@ -1,16 +1,13 @@
 # -*- coding: utf-8 -*-
-"""agent 路由编排：三分支判定 —— ①数据工具 ②检索工具 ③闲聊。
+"""agent 路由编排：两段式 —— ①LLM 判别 → ②确定性工具取事实 → ③LLM 统一生成。
 
-LLM 对每条输入先判定走哪条分支（不生成回复）：
+  guard（安全守卫 / 会话状态机，不进 LLM）
+    └─ 命中 → 固定话术 / 状态机续接
+  ①LLM 判别  → _select_route 输出 intent + tool_name + arguments（只判别，不生成）
+  ②事实层    → 数据工具确定性执行 / 检索工具向量+BM25 召回（数值口径不动）
+  ③统一生成  → 事实交 agent.answer_gen.generate 组织自然、不局限于原文的回复
 
-  guard（确定性前置闸，不进 LLM）
-    └─ 命中 → 固定话术 / 状态机续接（整段交回 legacy）
-  ①数据工具   → 逐字执行，**回复原文直出**（LLM 不得转述）
-  ②检索工具   → 向量检索片段 → LLM **依据片段**简答（约束式生成，见 calc_flow._handle_guide_qa）
-  ③都不调     → 交回 legacy 处理确定性固定分支；legacy 也 None → 返回 None，
-                由 web_app 闲聊链路用 LLM 生成（**闲聊/调情是唯一自由生成通路**）
-
-核心约束：工具结果执行后**直接返回，永不回灌 LLM**。
+前端协议标记（<<AVATAR>>/<<GUIDE_LIB>> 等）与状态机表单保持原文直出，不进生成层。
 灰度：本模块仅在 AKALI_ROUTE_MODE=agent 时被 core/route_dispatch 懒加载。
 """
 from core.calc_flow import (
@@ -298,8 +295,11 @@ def _tc_field(tc, key, default=None):
     return getattr(tc, key, default)
 
 
-def _execute(tool_calls, tools, overrides=None):
-    """①数据工具分支：逐字执行，原文直出。返回 None 表示"未命中"（交上层回落）。"""
+def _execute(tool_calls, tools, overrides=None, msg='', history=None):
+    """①数据工具分支：确定性执行取事实，再交统一生成层组织自然回复。
+
+    返回 None 表示"未命中"（交上层回落）；tool_outputs 仍带原文供前端明细与标记还原。
+    """
     tm = tool_map(tools)
     texts = []
     for tc in tool_calls:
@@ -336,7 +336,15 @@ def _execute(tool_calls, tools, overrides=None):
         texts.append(text)
     if not texts:
         return None
-    return _work_dict('\n\n'.join(texts), texts)
+    facts = '\n\n'.join(texts)
+    # 含前端协议标记（面板/表单/攻略库）时原文直出，避免生成破坏 UI 协议
+    if re.search(r'<<(?:FILL_FORM|SUGGEST_CALC|ENCOUNTER_FORM|GUIDE_LIB|GUIDE_FILE|AVATAR|STORY|SALVAGE_HL)>>', facts):
+        return _work_dict(facts, texts)
+    from agent import answer_gen
+    answer = answer_gen.generate(msg or '', facts, history=history)
+    if not answer:
+        return _work_dict(facts, texts)
+    return _work_dict(answer, texts)
 
 
 def _ships_in_text(text: str):
@@ -513,7 +521,7 @@ def route_work_agent(tools, overrides, msg, agent=None, history=None):
         calls = [decision, second]
         print('[route] tool_loop data->data: %s -> %s' % (name, second.get('name')), flush=True)
     if calls:
-        # ②检索分支：向量检索 → LLM 依据片段简答（约束式生成）；无命中则回落
+        # ②检索分支：向量检索 → 统一生成层基于事实自由作答；无命中则回落
         if is_retrieval(name):
             args = decision.get('args') or {}
             r = _handle_guide_qa(tools, context_msg, search_query=(args.get('query') or ''),
@@ -522,8 +530,8 @@ def route_work_agent(tools, overrides, msg, agent=None, history=None):
                 return r
             return _legacy_route_work(tools, overrides, context_msg, agent=agent, allow_intent_llm=True,
                                       update_recent=False)
-        # ①数据分支：逐字执行、原文直出
-        res = _execute(calls, tools, overrides=overrides)
+        # ①数据分支：确定性取事实 → 统一生成层组织自然回复
+        res = _execute(calls, tools, overrides=overrides, msg=context_msg, history=route_history)
         if res is not None:
             return res
 

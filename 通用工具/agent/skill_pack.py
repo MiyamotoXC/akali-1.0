@@ -20,8 +20,8 @@
   次元路由按 when/示例直接选。两跳会显著增加延迟与误判面。
   （用户口径 2026-09-28：允许**多次 LLM 意图分析**——仅"进入明确工具流程"豁免；
    但"选包再选工具"的两跳仍不引入。）
-- **原文直出**：数据类包沿用 `OUTPUT_VERBATIM`，工具输出逐字返回、不回灌 LLM
-  （见 `tool_adapter.invoke_tool`）。
+- **事实锚定的自由生成**：数据/检索类工具产出事实后交 `answer_gen.generate` 组织自然回复；
+  前端协议标记与状态机表单保持原文直出（见 `tool_adapter.invoke_tool`、`dispatcher._execute`）。
 - **不膨胀 prompt**：默认只启 `default=True` 的包；`prompt_hint` 只作**留位**，
   默认不注入 `ROUTER_SYSTEM`（那段提示是长期实战调出来的整体口径，裁剪需单独评估）。
 

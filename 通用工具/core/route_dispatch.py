@@ -58,13 +58,12 @@ def route_work_dispatch(tools, overrides, msg, agent=None, history=None):
         except Exception:
             pass
 
-    # —— 策略开关：前置闸是「门」还是「网」——（用户口径 2026-10-05）
-    # 判据只增不减的头号根因：前置闸**先于**意图分析短路，模型没机会判断；于是每次事故
-    # 就往最前面再加一条。现在两条通道并存：
-    #   AKALI_PREGATE_MODE=gate （默认）→ 前置先短路，与改造前**逐字一致**（回归基线可证）
-    #   AKALI_PREGATE_MODE=prior        → 元路由先判；模型判成闲聊/无工具时，前置闸当**网**兜底
-    # 用 prior 跑一段时间，看 /api/admin/routes 里的命中与分歧，就能决定哪条前置能真正退场。
-    _pg_mode = (os.environ.get('AKALI_PREGATE_MODE', 'gate') or 'gate').strip().lower()
+    # —— 策略开关：前置闸是「门」还是「网」——
+    # 架构换轨（回答生成改造 SPEC）：默认 prior，先用 LLM 元路由判别意图，
+    # 前置闸退为「网」——仅在模型判成闲聊/无工具时兜底，不再抢先短路。
+    #   AKALI_PREGATE_MODE=prior （默认）→ LLM 先判；前置闸作网兜底
+    #   AKALI_PREGATE_MODE=gate           → 前置先短路（排障/回归基线用）
+    _pg_mode = (os.environ.get('AKALI_PREGATE_MODE', 'prior') or 'prior').strip().lower()
 
     # 舰船「用途 / 就业」问答（用户口径 2026-10-03）：放在**五层分发最前** ——
     # agent 模式下 dispatcher 的 LLM 路由会先接走「X 有什么用」，答成泛泛的攻略片段；

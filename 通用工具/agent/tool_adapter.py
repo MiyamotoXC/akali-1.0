@@ -4,8 +4,8 @@
 原则：
 - 工具的 name / description / parameters(JSON-Schema) 已是 OpenAI 兼容格式，**原样透传**，
   不重建 pydantic schema，避免嵌套 object/array/default 上的边界漂移。
-- 工具输出（str，含 <<AVATAR>>/<<STORY>>/<<GUIDE_LIB>> 等 marker）**逐字透传**，
-  绝不改写、截断或二次加工——这是"工具回复原文直出"铁律的落点。
+- 工具输出（str，含 <<AVATAR>>/<<STORY>>/<<GUIDE_LIB>> 等 marker）**原样返回**，
+  作为事实交上层统一生成层使用；协议标记由 answer_gen 分离后原样附回。
 - 执行异常向上抛出，由调用方（dispatcher / route_dispatch）回落 legacy 正则路由。
 """
 import copy

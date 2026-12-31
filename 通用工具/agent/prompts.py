@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""路由选择器 system prompt。
+"""路由判别器 system prompt。
 
 LLM 每次只做一件事：对用户输入判定走哪条分支——①数据工具 ②检索工具 ③都不调（闲聊）。
-它**不生成回复**，只输出 tool_calls（或什么都不输出）。
+它**不生成回复**，只输出 tool_calls（或什么都不输出）；回复表达交统一生成层完成。
 """
 
 _RAW_ROUTER_SYSTEM = (

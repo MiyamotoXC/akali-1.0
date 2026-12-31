@@ -1654,131 +1654,6 @@ def _llm_guide_intent(msg: str):
         return None
 
 
-_ACQUIRE_ACTION_RE = re.compile(r'怎么抽|如何抽|怎么获取|如何获取|怎么获得|如何获得|怎么入手|如何入手')
-_ACQUIRE_EVIDENCE_RE = re.compile(r'抽|调遣|卡池|建造|春信启程|UP|获取|获得|入手|持续', re.I)
-_CULTIVATE_DETAIL_RE = re.compile(r'升星|平铺|炼油厂|产油|技能|培养|养成|强化|等级')
-
-
-def _focus_guide_answer(answer: str, msg: str) -> str:
-    """按用户明确询问的动作收口，防止同一召回块里的相邻信息答非所问。"""
-    text = (answer or '').strip()
-    if not text:
-        return text
-    if _ACQUIRE_ACTION_RE.search(msg or ''):
-        units = re.split(r'(?<=。)|(?<=！)|(?<=？)|\n+', text)
-        kept = []
-        for unit in units:
-            s = unit.strip()
-            if (not s or not _ACQUIRE_EVIDENCE_RE.search(s) or _CULTIVATE_DETAIL_RE.search(s)
-                    or re.search(r'攻略(?:库|中)?(?:未|没有)(?:提及|说明)|未提及|没有提及', s)):
-                continue
-            kept.append(s)
-        return '\n'.join(kept).strip() or text
-    if re.search(r'怎么培养|如何培养|怎么养|如何养', msg or ''):
-        lines = [x for x in text.splitlines()
-                 if not re.search(r'最勤劳|最热爱工作|为啥叫|作者|润色|'
-                                  r'新手阶段|后期(?:目标|阶段)|先确保.*再|再考虑|最终目标|长期目标', x)]
-        return '\n'.join(lines).strip()
-    if (re.search(r'哪个更|谁更|哪种更|孰优|高下|比较', msg or '')
-            and re.search(r'无法(?:确认|判断)|未.{0,60}(?:比较|对比|排序|定性)', text)
-            and not text.startswith('具体场景具体分析')):
-        return '具体场景具体分析。' + text
-    return text
-
-
-def _verify_guide_answer(client, cfg, question: str, evidence: str, draft: str) -> str:
-    """Qwen 证据校对：修正遗漏子问题、数字矛盾和片段外外推。
-
-    校对失败时保留初稿，不影响主链可用性。
-    """
-    try:
-        resp = client.chat.completions.create(
-            model=cfg['model'],
-            messages=[
-                {'role': 'system', 'content':
-                    '你是攻略回答的证据校对器。只能使用给定证据，不得使用常识补全。'
-                    '先把用户问题拆成所有独立子问题，再检查初稿：'
-                    '1. 每个有证据的子问题都已回答；'
-                    '2. 每个数字、时间点、次数、公式、条件和结论都在证据中明写；'
-                    '3. 结论与列举数量不矛盾，不自行重新计算时间轴；'
-                    '4. “暂时不管”不得外推成“无封禁风险”，“可以”不得改成“必须”；'
-                    '“保证/需要”不得改成“是为了/专门为了”这类目的或因果结论；'
-                    '用户用“是不是为了/专门为了”求证时，证据只写必要条件（如“要保证X”）的，'
-                    '不得以“是”确认该目的或因果；'
-                    '涉及脚本安全时，只能陈述当前处理态度、外挂属性和原文警告；'
-                    '除非证据明写，不得判断某个关卡挂脚本安全或属于安全范围；'
-                    '5. 问题含“并且/并有/同时/且”时，每个列出的对象必须在同一条明确记录中满足全部条件；'
-                    '6. 表格问题必须先锁定表头，再逐行对应；不得跨表、跨行拼接装备名、数值和提升率；'
-                    '数字量词必须与问题一致：架、门、艘、次不能互换，用户问2架时不得回答2门；'
-                    '用户明确问紫装时，只能采用证据中标为紫装或+6紫装的记录，不得改答+10装备；'
-                    '7. 用户限定紫场/金场、PVE/PVP、某章节或某模式时，不得借用其他场景的数值；'
-                    '8. 证据含对应、映射、归类或条件分支结构（如「A对应X、B对应Y」）时，'
-                    '初稿只抽了其中一个分支当全部结论、省略其他分支的，按证据补齐完整对应关系；'
-                    '9. 校对只能删错、补齐证据明写的答案或忠实改写，不得新增“固定、显著、安全、属于、仅、必须”等限定；'
-                    '10. 最终答案不得出现书名号、来源篇名，以及“证据/片段/原文/知识库”等元话术。'
-                    '只输出 JSON：'
-                    '{"corrected_answer":"校对后的最终回答","issues":["修正项"]}'},
-                {'role': 'user', 'content':
-                    f'用户问题：{question}\n\n证据：\n{evidence[:14000]}\n\n初稿：\n{draft[:5000]}'},
-            ],
-            temperature=0.0,
-            extra_body=cfg['generate_cfg']['extra_body'],
-        )
-        raw = (resp.choices[0].message.content or '').strip()
-        m = re.search(r'\{[\s\S]*\}', raw)
-        if not m:
-            return draft
-        corrected = str((json.loads(m.group(0)) or {}).get('corrected_answer') or '').strip()
-        return corrected or draft
-    except Exception:
-        return draft
-
-
-def _clean_guide_meta(text: str) -> str:
-    """清掉模型偶发输出的检索过程话术，保留面向用户的事实结论。"""
-    # 相似度标注只用于检索排障（开发者看接口原始返回 tool_outputs 即可），
-    # 不得出现在用户可见回答里（用户口径 2026-09-24）。
-    text = re.sub(r'[（(]\s*相似度\s*[\d.]+\s*[）)]', '', text or '')
-    text = re.sub(r'[（(][^）)\n]*(?:证据|片段|原文|知识库|表格中)[^）)\n]*[）)]', '', text or '')
-    text = re.sub(r'(?:证据|片段|原文|知识库)(?:中)?(?:明确)?(?:明写|写明|指出|显示|给出)[：，]?', '', text or '')
-    text = re.sub(r'(?:证据|片段|原文|知识库|攻略)(?:中)?仅', '', text)
-    text = re.sub(r'(?:攻略|知识库|片段|原文)(?:中)?(?:未|没有)(?:明确)?(?:声明|提及|说明|写明)',
-                  '现有信息无法确认', text)
-    text = re.sub(r'证据中未(?:提供|给出)', '现有信息没有给出', text)
-    text = re.sub(r'(?:攻略)?片段中未(?:提供|给出)', '现有信息没有给出', text)
-    text = text.replace('证据中', '现有信息中').replace('证据未', '现有信息未')
-    text = re.sub(r'^无法判断(.+?)(哪个|谁)更', r'具体场景具体分析。现有信息不足以判断\1\2更', text)
-    text = re.sub(r'未说明([^，。；\n]+)', r'无法确认\1', text)
-    text = re.sub(r'[，；]?亦?未给出[^。；\n]+', '', text)
-    text = re.sub(r'《[^》]+》(?:·[^：，；。\n]+)?', '', text)
-    text = re.sub(r'(?m)^\s*[：，；]\s*', '', text)
-    return text.strip()
-
-
-def _filter_conjunctive_entities(question: str, evidence: str, answer: str) -> str:
-    """过滤只满足部分条件的相邻表格项，仅用于明确的多条件对象枚举题。"""
-    if not (re.search(r'哪些|什么(?:角色|舰灵)|谁', question or '')
-            and re.search(r'并且|并有|同时|且有', question or '')):
-        return answer
-    vocab = ('高伤', '鱼雷', '支援技', '必杀技', '通常技', '重甲', '中甲', '轻甲',
-             '范围', '单体', '自奶', '护盾', '减伤', '索敌', '暴击', '点燃')
-    required = [term for term in vocab if term in question]
-    if len(required) < 2:
-        return answer
-    source_lines = [line.strip() for line in (evidence or '').splitlines() if line.strip()]
-    kept = []
-    for line in (answer or '').splitlines():
-        stripped = re.sub(r'^\s*[-*•·\d.、]+\s*', '', line).strip()
-        name = re.split(r'[：:，,；;（(]', stripped, maxsplit=1)[0].strip()
-        if not name or len(name) > 24:
-            kept.append(line)
-            continue
-        matching = [src for src in source_lines if name in src]
-        if matching and any(all(term in src for term in required) for src in matching):
-            kept.append(line)
-    return '\n'.join(kept).strip() or answer
-
-
 def _guide_qa_uncached(tools, msg: str, identity: str = '普通', search_query: str = '', history=None):
     """具体攻略问题：向量检索攻略片段 → LLM 依据片段作答（标注来源）。
     检索无命中/低分或 LLM 失败返回 None（调用方回落攻略面板路径）。
@@ -1861,88 +1736,11 @@ def _guide_qa_uncached(tools, msg: str, identity: str = '普通', search_query: 
         print('[guide_qa] 检索未命中，回落面板路径 | query=%r | 工具返回=%s'
               % (msg, text.strip().replace('\n', ' ')[:120]), flush=True)
         return None
-    try:
-        from openai import OpenAI
-        from llm.llm_client import get_llm_config, MODEL_SERVER
-        cfg = get_llm_config(temperature=0.0)
-        client = OpenAI(api_key=cfg['api_key'], base_url=MODEL_SERVER, timeout=30)
-        # 身份口吻：萌新补术语解释与上手建议，老手直接给重点（数值/条目仍须摘抄原文）
-        _tone = {
-            '萌新': '提问的是新手玩家：解释用到的术语，适当补充上手建议。',
-            '老手': '提问的是老玩家：直接给重点和结论，跳过基础科普。',
-        }.get(identity, '')
-        resp = client.chat.completions.create(
-            model=cfg['model'],
-            messages=[
-                {'role': 'system', 'content':
-                    '你是拂晓（舰灵海战手游）的攻略助手。只依据给定的攻略片段回答用户问题。\n'
-                    '【严格依据片段】片段里没有的信息一律不得写入回答；禁止以'
-                    '「同类手游通用机制」「常规设计」「一般来说」「通常」「推测」「应该」「可能」'
-                    '「建议每日查看」等方式补充或推断片段外内容；片段未涉及的点直接不写。'
-                    '也不要输出「攻略库中未提及」这类元信息话术。\n'
-                    '【禁止反问推销】回答中禁止出现任何反问或引导性提问'
-                    '（如「需要我帮你……吗」「要不要我……」「接下来要不要……」），'
-                    '尤其不得承诺或提及片段与本系统都不存在的功能（如「7天规划」「帮你规划顺序」）；'
-                    '只输出本轮答案本身。\n'
-                    '先在内部把用户问题拆成所有独立子问题，确保每个能从片段回答的点都有对应答复；'
-                    '不要在输出中展示这个内部步骤。'
-                    '回答简洁分点，关键结论（数值/优先级/条目）必须直接摘抄片段原文表述，'
-                    '不得改动数字与条目，'
-                    '不得根据 CD 自行生成新的时间点，不得根据样例反推新公式，'
-                    '不得把“暂时不管”改写成“无封禁风险”等更强结论。'
-                    '用户询问脚本安全时，只陈述当前处理态度、外挂属性和原文警告，'
-                    '不得自行认定某个关卡挂脚本安全或属于安全范围。'
-                    '问题含“并且/并有/同时/且”时，每个列出的对象必须由同一条明确记录完整满足全部条件；'
-                    '表格题必须先识别用户指定的表头和指标，再逐行抄取对应单元格，'
-                    '禁止把另一张表或另一行的装备名、伤害值、提升率拼到一起。'
-                    '数字量词必须与用户问题一致，架、门、艘、次不得互换。'
-                    '用户明确问紫装时，只能回答标为紫装或+6紫装的记录，不得用+10装备替代。'
-                    '用户限定紫场/金场、PVE/PVP或某个玩法时，只能使用同一场景的结论和数值；'
-                    '用户明确询问某一编号、型号或对象时，只回答该项，不连带罗列片段中的其他项；'
-                    '用户问“怎么抽/怎么获取”时只答获取方式和对应条件，不展开升星、养成或用途；'
-                    '用户问“怎么培养”时，若不同片段给出不同目标，只能分别转述原文；'
-                    '原文没有明写“新手/后期/先/再”时，禁止自行添加阶段、先后顺序或时间线。'
-                    '用户问「如何替换/怎么换」时，只回答片段明写的替换关系，'
-                    '不自行展开时间轴或推导未写明的操作步骤。'
-                    '用户问“哪个更好/更难/更省”等比较结论时，只有片段明确比较、排序或下结论才可判高下；'
-                    '若片段只是分别介绍两者，回答“具体场景具体分析”，再简述片段明确写出的各自特点，'
-                    '不得自行选出胜者，也不要改答其他相邻话题。'
-                    '证据中存在对应、映射、归类或条件分支结构（如「A对应X、B对应Y」「A时用X、B时用Y」）时，'
-                    '回答必须呈现与问题相关的完整对应关系或分支，逐项说明各自的适用条件或归属；'
-                    '不得只抽取最贴合问题的那一句当作全部结论，也不得省略证据已给出的其他分支。'
-                    '用户用“是不是为了/专门为了/是不是因为”等问法求证目的或因果时，'
-                    '只有片段明写该目的或因果关系才可回答“是”；'
-                    '片段若只写“要保证X”“需要满足X”这类必要条件（如“轰炸航母队保证列克星敦改的技能多释放”），'
-                    '只能转述该条件本身，不得回答“是”，也不得把必要条件改写成目的或因果关系。'
-                    '用户只问某个领取位置、数量、时间点或单一原因时，先直接回答该项；'
-                    '除非是理解答案所必需，不得追加片段里的养成、强化、资源或其他邻近建议。'
-                    '时间轴问题只能提取原文明确标注的动作和执行者；'
-                    '「放大/开大」不等于「秒大」，不得把相邻角色名自行当作执行者。'
-                    '结合装备语境理解口语编号，例如“自选二/自选2”指二型装备自选，'
-                    '“自选三/自选3”指三型装备自选。'
-                    + (_tone or '') +
-                    '不要在回复里标注来源篇目（如「来源：《XX》《YY》」），也不要输出任何来源书名列表；'
-                    '不得用“证据明写”“片段中”“原文指出”“知识库显示”等元话术。'},
-                {'role': 'user', 'content': (f'用户问题：{msg}\n\n检索到的攻略片段：\n{text}'
-                                            + ('\n\n【最近几轮对话（仅供理解指代/省略/追问，不要据此编造攻略库外内容）】\n' + _ctx
-                                               if _ctx else ''))},
-            ],
-            temperature=0.0,
-            # qwen3 系列混合思考模型非流式调用必须显式关闭思考模式
-            extra_body=cfg['generate_cfg']['extra_body'],  # 思考开关由 .env LLM_ENABLE_THINKING 统一控制
-        )
-        answer = (resp.choices[0].message.content or '').strip()
-        if answer:
-            answer = _verify_guide_answer(client, cfg, msg, text, answer)
-    except Exception:
-        # 生成服务不可用时直接返回 top-1 召回原文，保证有据。
-        body = re.sub(r'\n*【来源】[^\n]*\s*$', '', text).strip()
-        first = re.split(r'\n\n+(?=【《)', body, maxsplit=1)[0]
-        first = re.sub(r'^【[^\n]+】（相似度\s*[\d.]+）\s*\n?', '', first).strip()
-        answer = first
-    answer = _filter_conjunctive_entities(msg, text, answer)
-    answer = _clean_guide_meta(answer)
-    answer = _focus_guide_answer(answer, msg)
+    # 统一生成层：事实锚定 + 自由表达（判别在 dispatcher，事实在检索，此处只负责组织语言）
+    from agent import answer_gen
+    body = re.sub(r'\n*【来源】[^\n]*\s*$', '', text).strip()
+    body = re.sub(r'^【[^\n]+】（相似度\s*[\d.]+）\s*\n?', '', body).strip()
+    answer = answer_gen.generate(msg, body, history=history, identity=identity)
     if not answer:
         return None
     return {'reply': answer, 'tool_outputs': [text], 'suggestions': [], 'fill_form': [],
@@ -2139,88 +1937,22 @@ def _ship_use_facts(evid) -> str:
 
 
 def _ship_use_llm_summary(name: str, msg: str, evid) -> str:
-    """就业归纳 + 自评把关：返回可用的简短归纳；未过关/失败/已关开关 → ''。
+    """就业归纳：交统一生成层基于点名片段组织自然回复；失败/已关开关 → ''。
 
-    生成与自评都**只依据给定证据**：证据里没有的阵容/舰名/数值/结论不得出现；
-    证据为空时只能按舰种机制做通用判断，且必须显式标注"攻略未提、以下按舰种判断"，
-    否则自评判不合格。调用方在返回 '' 时回落诚实兜底（用户口径 2026-10-03）。
+    证据为空时按舰种机制做通用判断并显式标注，不许编具体阵容。
     """
     if _ship_use_llm_disabled() or not name:
         return ''
     facts = _ship_use_facts(evid)
-    try:
-        from openai import OpenAI
-        from llm.llm_client import get_llm_config, MODEL_SERVER
-        cfg = get_llm_config(temperature=0.0)
-        client = OpenAI(api_key=cfg['api_key'], base_url=MODEL_SERVER, timeout=30)
-        resp = client.chat.completions.create(
-            model=cfg['model'],
-            messages=[
-                {'role': 'system', 'content':
-                    '你是拂晓（舰灵海战手游）的攻略助手。任务：归纳某舰的「就业环境」'
-                    '（什么地方能用 / 能进什么队）。\n'
-                    '【只依据证据】下面是攻略里点名该舰的片段（含出处）。证据里没有的玩法、'
-                    '阵容、舰名、数值一律不得写入；禁止把「同类手游通用机制」「一般来说」'
-                    '「通常」这类常识当成结论。\n'
-                    '【证据为空时】只能按该舰的舰种 / 技能机制做**通用判断**，并且开头必须写明'
-                    '「攻略未提及该舰的具体就业，以下按舰种机制判断」，不许编具体阵容。\n'
-                    '【输出】不超过 130 字，分 2~4 条短句，直说能用在什么地方；不确定就写不确定；'
-                    '不要反问、不要推销、不要提「攻略库」等元信息。'},
-                {'role': 'user', 'content':
-                    '舰名：%s\n用户问：%s\n\n攻略证据：\n%s' % (name, msg, facts)},
-            ],
-        )
-        draft = (resp.choices[0].message.content or '').strip()
-    except Exception:
-        return ''
+    from agent import answer_gen
+    draft = answer_gen.generate(
+        msg, facts,
+        persona='归纳「%s」的就业环境（什么地方能用 / 能进什么队）。不超过 130 字，分 2~4 条短句，'
+                '直说能用在什么地方，不确定就说不确定；证据为空时只能按舰种 / 技能机制做通用判断，'
+                '开头写明「攻略未提及该舰的具体就业，以下按舰种机制判断」，不许编具体阵容。' % name)
     if not draft or len(draft) > 400:
         return ''
-    try:
-        if not _ship_use_verify(name, msg, facts, draft):
-            print('[ship_use] 自评未通过 → 走诚实兜底 | %s' % name, flush=True)
-            return ''
-    except Exception:
-        return ''       # 自评失败一律不放行（宁可不答，也不放未经把关的推断）
     return draft
-
-
-def _ship_use_verify(name: str, msg: str, facts: str, draft: str) -> bool:
-    """就业归纳的**自我评测**：核对是否忠于证据、有无编造 → 是否放行。
-
-    典型不合格：出现证据外的具体阵容/舰名/数值；把推测写成确定；空证据时不标注
-    "通用判断"就给具体打法；答非所问（没讲"能用在哪"）；含反问或推销。异常按不放行。
-    """
-    try:
-        from openai import OpenAI
-        from llm.llm_client import get_llm_config, MODEL_SERVER
-        cfg = get_llm_config(temperature=0.0)
-        client = OpenAI(api_key=cfg['api_key'], base_url=MODEL_SERVER, timeout=30)
-        resp = client.chat.completions.create(
-            model=cfg['model'],
-            messages=[
-                {'role': 'system', 'content':
-                    '你是严格的答案审核员。给你【攻略证据】和一份【草稿】，判断草稿能否发给用户。\n'
-                    '不合格（ok=false）：出现证据里没有的具体阵容/舰名/数值/玩法结论；把推测写成确定；'
-                    '证据为空却未标注「通用判断」就给出具体打法；没讲清"能用在哪"；含反问或推销。\n'
-                    '合格（ok=true）：每句话都能在证据或舰种通识里找到支撑，且明确回答了就业方向。\n'
-                    '只输出 JSON：{"ok": true/false, "reason": "一句话理由"}'},
-                {'role': 'user', 'content':
-                    '舰名：%s\n用户问：%s\n\n【攻略证据】\n%s\n\n【草稿】\n%s'
-                    % (name, msg, facts, draft)},
-            ],
-        )
-        raw = (resp.choices[0].message.content or '').strip()
-    except Exception:
-        return False
-    _m = re.search(r'\{[\s\S]*\}', raw)
-    if not _m:
-        return False
-    try:
-        import json as _json
-        obj = _json.loads(_m.group(0))
-    except Exception:
-        return False
-    return obj.get('ok') is True
 
 
 def _handle_ship_use(tools, msg: str):
